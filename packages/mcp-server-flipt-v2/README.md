@@ -18,7 +18,7 @@ Using Flipt v1? Use [`@flipt-io/mcp-server-flipt`](https://www.npmjs.com/package
 
 Once the server is running, it will:
 
-1. Set up a STDIO transport for MCP communication
+1. Set up a STDIO transport for MCP communication (or [Streamable HTTP](#streamable-http))
 2. Register tools and prompts for interacting with Flipt v2
 
 ### Node
@@ -43,6 +43,24 @@ You can also run the server in a Docker container:
 docker run -d --name mcp-server-flipt-v2 ghcr.io/flipt-io/mcp-server-flipt-v2:latest
 ```
 
+### Streamable HTTP
+
+To serve MCP clients over the network instead of STDIO, set `MCP_TRANSPORT=http`. The server then serves [Streamable HTTP](https://modelcontextprotocol.io/specification/2025-06-18/basic/transports#streamable-http) at `http://127.0.0.1:3000/mcp`:
+
+```bash
+MCP_TRANSPORT=http npx -y @flipt-io/mcp-server-flipt-v2
+```
+
+It keeps no sessions: each request is handled on its own, so several instances can share a load balancer. Only `POST` is served.
+
+By default it listens on `127.0.0.1` and only answers requests addressed to localhost, which protects it from DNS rebinding. To accept connections from other hosts, for example in a container, set `MCP_HOST=0.0.0.0`:
+
+```bash
+docker run -d -p 3000:3000 -e MCP_TRANSPORT=http -e MCP_HOST=0.0.0.0 -e FLIPT_URL=http://flipt:8080 ghcr.io/flipt-io/mcp-server-flipt-v2:latest
+```
+
+The HTTP transport does not authenticate its callers: anyone who can reach it calls Flipt with the server's `FLIPT_API_KEY`. Don't expose it beyond your machine without something in front of it that does.
+
 ## Configuration
 
 The server can be configured using environment variables:
@@ -50,6 +68,9 @@ The server can be configured using environment variables:
 - `FLIPT_URL`: The URL of the Flipt API (default: <http://localhost:8080>)
 - `FLIPT_API_KEY`: The API key to use for the Flipt API (optional)
 - `FLIPT_ENVIRONMENT`: The environment used when a tool call does not specify one (default: `default`)
+- `MCP_TRANSPORT`: `stdio` (default) or `http`
+- `MCP_HOST`: The address the HTTP transport listens on (default: `127.0.0.1`)
+- `MCP_PORT`: The port the HTTP transport listens on (default: `3000`)
 
 You can set these in a `.env` file in the directory where you run the server.
 

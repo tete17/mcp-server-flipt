@@ -4,7 +4,7 @@ This file provides guidance to AI agents when working with code in this reposito
 
 ## Project Overview
 
-A pnpm-workspace monorepo of Model Context Protocol (MCP) servers for [Flipt](https://flipt.io) feature flags, exposing Flipt's REST APIs as MCP tools and prompts over STDIO transport:
+A pnpm-workspace monorepo of Model Context Protocol (MCP) servers for [Flipt](https://flipt.io) feature flags, exposing Flipt's REST APIs as MCP tools and prompts over STDIO transport (v2 also over Streamable HTTP):
 
 - `packages/mcp-server-flipt` — npm `@flipt-io/mcp-server-flipt`, targets the Flipt **v1** API (namespaces, flags, segments, rules, rollouts, constraints, variants, distributions, evaluation).
 - `packages/mcp-server-flipt-v2` — npm `@flipt-io/mcp-server-flipt-v2`, targets the Flipt **v2** API (everything above plus environments and branch environments).
@@ -30,7 +30,7 @@ pnpm --filter @flipt-io/mcp-server-flipt-v2 test
 
 To run a single test: `pnpm --filter <pkg> exec jest path/to/tests/foo.test.ts` or `... exec jest -t "test name"`.
 
-Runtime configuration comes from env vars (or a `.env` file, loaded via dotenv): `FLIPT_URL` (default `http://localhost:8080`), optional `FLIPT_API_KEY` (sent as a Bearer token), and — v2 only — `FLIPT_ENVIRONMENT` (default environment when a tool call omits `environmentKey`; defaults to `default`).
+Runtime configuration comes from env vars (or a `.env` file, loaded via dotenv): `FLIPT_URL` (default `http://localhost:8080`), optional `FLIPT_API_KEY` (sent as a Bearer token), and — v2 only — `FLIPT_ENVIRONMENT` (default environment when a tool call omits `environmentKey`; defaults to `default`) and `MCP_TRANSPORT` (`stdio` default, or `http`), with `MCP_HOST` (default `127.0.0.1`) and `MCP_PORT` (default `3000`) for HTTP.
 
 ## Architecture
 
@@ -45,6 +45,8 @@ Both packages follow the same shape: `src/index.ts` registers every tool and pro
 ### packages/mcp-server-flipt-v2
 
 - `src/services/fliptClientV2.ts` — **hand-written** thin fetch client (no codegen); types in `src/services/types.ts` mirror the specs at [flipt rpc/v2](https://github.com/flipt-io/flipt/tree/v2/rpc/v2) (management) and [rpc/flipt/openapi.yaml](https://github.com/flipt-io/flipt/blob/v2/rpc/flipt/openapi.yaml) (evaluation — v2 still serves `/evaluate/v1/*` but requires `environmentKey` in each request).
+- `src/index.ts` registers the tools inside `createServer(fliptClient)`, which builds a new `McpServer` each call: an SDK server serves one connection, and the HTTP transport needs one per request. The module-level `server` is the one `startServer()` connects to STDIO.
+- `src/http.ts` — the Streamable HTTP transport (`MCP_TRANSPORT=http`): stateless (`sessionIdGenerator: undefined`), a fresh server and transport per `POST /mcp`, JSON responses, GET/DELETE answered with 405. Built on the SDK's `createMcpExpressApp`, which validates the Host header when bound to a loopback address (DNS rebinding protection).
 - v2 data model: flags and segments are whole documents under the generic resources API (`/api/v2/environments/{env}/namespaces/{ns}/resources/...`, typeUrl `flipt.core.Flag` / `flipt.core.Segment`). Variants, rules, rollouts, distributions, and constraints are arrays inside those documents — there are no per-entity endpoints. Sub-entity tools are read-merge-write on the parent via `mutateFlag`/`mutateSegment`, passing the read `revision` back so stale writes fail (`FliptApiError.isConflict`, HTTP 409/412). The `??`-not-`||` merge rule applies here too and is regression-tested in `src/tests/fliptClientV2.test.ts`.
 - Sub-entities have no ids in v2: variants and distributions are addressed by key, rules/rollouts/constraints by array index.
 
