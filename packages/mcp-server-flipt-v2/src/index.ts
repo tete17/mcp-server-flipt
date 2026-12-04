@@ -2,7 +2,7 @@ import { McpServer } from '@modelcontextprotocol/sdk/server/mcp.js';
 import { StdioServerTransport } from '@modelcontextprotocol/sdk/server/stdio.js';
 import { z } from 'zod';
 import dotenv from 'dotenv';
-import { startHttpServer } from './http';
+import { forwardAuthorization, startHttpServer } from './http';
 import { FliptApiError, FliptClientV2 } from './services/fliptClientV2';
 import { Rollout } from './services/types';
 import { VERSION } from './version';
@@ -1156,12 +1156,18 @@ const server = createServer();
 function startServer() {
   const transport = process.env.MCP_TRANSPORT ?? 'stdio';
   if (transport === 'http') {
+    // A request's own token, when it is forwarded, otherwise the server's FLIPT_API_KEY
     const fliptClient = new FliptClientV2();
-    startHttpServer(() => createServer(fliptClient));
+    startHttpServer(token =>
+      createServer(token === undefined ? fliptClient : new FliptClientV2({ apiKey: token }))
+    );
     return;
   }
   if (transport !== 'stdio') {
     throw new Error(`MCP_TRANSPORT must be stdio or http, not "${transport}"`);
+  }
+  if (forwardAuthorization()) {
+    throw new Error('FLIPT_FORWARD_AUTHORIZATION=true needs MCP_TRANSPORT=http');
   }
 
   // Connect the server to STDIO transport

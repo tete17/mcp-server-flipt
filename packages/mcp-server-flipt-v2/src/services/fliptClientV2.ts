@@ -45,6 +45,23 @@ interface RequestOptions {
   query?: Record<string, string | number | undefined>;
 }
 
+export interface FliptClientV2Options {
+  // The credential to send to Flipt instead of FLIPT_API_KEY
+  apiKey?: string;
+}
+
+// Flipt reads a client token from "Authorization: Bearer <token>" and a token for its JWT
+// authentication method from "Authorization: JWT <token>".
+const AUTH_SCHEMES = ['Bearer', 'JWT'];
+
+function authScheme(scheme = 'Bearer'): string {
+  const known = AUTH_SCHEMES.find(known => known.toLowerCase() === scheme.toLowerCase());
+  if (!known) {
+    throw new Error(`FLIPT_AUTH_SCHEME must be Bearer or JWT, not "${scheme}"`);
+  }
+  return known;
+}
+
 /**
  * Thin hand-written client for the Flipt v2 REST API.
  *
@@ -57,11 +74,13 @@ interface RequestOptions {
 export class FliptClientV2 {
   private readonly baseUrl: string;
   private readonly apiKey?: string;
+  private readonly authScheme: string;
   readonly defaultEnvironment: string;
 
-  constructor() {
+  constructor(options: FliptClientV2Options = {}) {
     this.baseUrl = (process.env.FLIPT_URL ?? 'http://localhost:8080').replace(/\/+$/, '');
-    this.apiKey = process.env.FLIPT_API_KEY;
+    this.apiKey = options.apiKey ?? process.env.FLIPT_API_KEY;
+    this.authScheme = authScheme(process.env.FLIPT_AUTH_SCHEME);
     this.defaultEnvironment = process.env.FLIPT_ENVIRONMENT ?? 'default';
   }
 
@@ -88,9 +107,11 @@ export class FliptClientV2 {
       headers: {
         'Content-Type': 'application/json',
         Accept: 'application/json',
-        ...(this.apiKey ? { Authorization: `Bearer ${this.apiKey}` } : {}),
+        ...(this.apiKey ? { Authorization: `${this.authScheme} ${this.apiKey}` } : {}),
       },
       body: opts.body !== undefined ? JSON.stringify(opts.body) : undefined,
+      // The API does not redirect, and following one could take the credential to another host.
+      redirect: 'error',
     });
 
     if (!response.ok) {

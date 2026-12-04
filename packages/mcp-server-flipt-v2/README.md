@@ -59,7 +59,21 @@ By default it listens on `127.0.0.1` and only answers requests addressed to loca
 docker run -d -p 3000:3000 -e MCP_TRANSPORT=http -e MCP_HOST=0.0.0.0 -e FLIPT_URL=http://flipt:8080 ghcr.io/flipt-io/mcp-server-flipt-v2:latest
 ```
 
-The HTTP transport does not authenticate its callers: anyone who can reach it calls Flipt with the server's `FLIPT_API_KEY`. Don't expose it beyond your machine without something in front of it that does.
+The HTTP transport does not authenticate its callers: anyone who can reach it calls Flipt with the server's `FLIPT_API_KEY`. Don't expose it beyond your machine without something in front of it that does, or without forwarding each caller's own credential.
+
+#### Calling Flipt as each caller
+
+With `FLIPT_FORWARD_AUTHORIZATION=true` the server holds no Flipt credential of its own. Each request has to come with a bearer token (`Authorization: Bearer <token>`), or it is refused with `401`, and the tool calls of that request reach Flipt with that token instead of `FLIPT_API_KEY`. Flipt authenticates every caller itself and applies its authorization policies to them. The token is only ever sent to `FLIPT_URL`.
+
+The token can be a Flipt client token, or a token for Flipt's [JWT authentication method](https://docs.flipt.io/v2/configuration/authentication#json-web-token), such as an access token your identity provider issued to the MCP client. Flipt reads those from `Authorization: JWT <token>`, so set `FLIPT_AUTH_SCHEME=JWT` for them:
+
+```bash
+docker run -d -p 3000:3000 -e MCP_TRANSPORT=http -e MCP_HOST=0.0.0.0 \
+  -e FLIPT_FORWARD_AUTHORIZATION=true -e FLIPT_AUTH_SCHEME=JWT -e FLIPT_URL=http://flipt:8080 \
+  ghcr.io/flipt-io/mcp-server-flipt-v2:latest
+```
+
+The server does not validate tokens, Flipt does on every call. `initialize` and `tools/list` never reach Flipt, so they succeed with any token.
 
 ## Configuration
 
@@ -67,10 +81,12 @@ The server can be configured using environment variables:
 
 - `FLIPT_URL`: The URL of the Flipt API (default: <http://localhost:8080>)
 - `FLIPT_API_KEY`: The API key to use for the Flipt API (optional)
+- `FLIPT_AUTH_SCHEME`: The scheme the API key, or a forwarded token, is sent with: `Bearer` (default) for Flipt client tokens, or `JWT` for Flipt's JWT authentication method
 - `FLIPT_ENVIRONMENT`: The environment used when a tool call does not specify one (default: `default`)
 - `MCP_TRANSPORT`: `stdio` (default) or `http`
 - `MCP_HOST`: The address the HTTP transport listens on (default: `127.0.0.1`)
 - `MCP_PORT`: The port the HTTP transport listens on (default: `3000`)
+- `FLIPT_FORWARD_AUTHORIZATION`: `true` to call Flipt with each HTTP request's own bearer token instead of `FLIPT_API_KEY` (default: `false`)
 
 You can set these in a `.env` file in the directory where you run the server.
 

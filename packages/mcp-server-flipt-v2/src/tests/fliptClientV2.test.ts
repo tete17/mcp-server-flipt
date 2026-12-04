@@ -69,6 +69,7 @@ describe('FliptClientV2', () => {
     process.env = { ...env };
     delete process.env.FLIPT_URL;
     delete process.env.FLIPT_API_KEY;
+    delete process.env.FLIPT_AUTH_SCHEME;
     delete process.env.FLIPT_ENVIRONMENT;
   });
 
@@ -103,6 +104,34 @@ describe('FliptClientV2', () => {
       fetchMock.mockResolvedValueOnce(jsonResponse({ environments: [] }));
       await new FliptClientV2().listEnvironments();
       expect(lastRequest().headers.Authorization).toBeUndefined();
+    });
+
+    it('sends the key with the scheme in FLIPT_AUTH_SCHEME', async () => {
+      process.env.FLIPT_API_KEY = 'a.jwt.token';
+      process.env.FLIPT_AUTH_SCHEME = 'jwt';
+      fetchMock.mockResolvedValueOnce(jsonResponse({ environments: [] }));
+      await new FliptClientV2().listEnvironments();
+      expect(lastRequest().headers.Authorization).toBe('JWT a.jwt.token');
+    });
+
+    it('rejects an unknown FLIPT_AUTH_SCHEME', () => {
+      process.env.FLIPT_AUTH_SCHEME = 'Basic';
+      expect(() => new FliptClientV2()).toThrow(
+        'FLIPT_AUTH_SCHEME must be Bearer or JWT, not "Basic"'
+      );
+    });
+
+    it('sends the apiKey option instead of FLIPT_API_KEY', async () => {
+      process.env.FLIPT_API_KEY = 'server-key';
+      fetchMock.mockResolvedValueOnce(jsonResponse({ environments: [] }));
+      await new FliptClientV2({ apiKey: 'caller-token' }).listEnvironments();
+      expect(lastRequest().headers.Authorization).toBe('Bearer caller-token');
+    });
+
+    it('does not follow redirects', async () => {
+      fetchMock.mockResolvedValueOnce(jsonResponse({ environments: [] }));
+      await new FliptClientV2().listEnvironments();
+      expect(fetchMock.mock.calls[0][1].redirect).toBe('error');
     });
 
     it('encodes path segments and query params', async () => {

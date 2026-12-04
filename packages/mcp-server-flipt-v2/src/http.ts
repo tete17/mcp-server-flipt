@@ -9,18 +9,50 @@ function jsonRpcError(code: number, message: string) {
   return { jsonrpc: '2.0', error: { code, message }, id: null };
 }
 
+// The token of an "Authorization: Bearer <token>" header; the scheme is case-insensitive.
+function bearerToken(authorization?: string): string | undefined {
+  return authorization?.match(/^Bearer +(\S+) *$/i)?.[1];
+}
+
+// FLIPT_FORWARD_AUTHORIZATION: true, or false (the default)
+export function forwardAuthorization(): boolean {
+  const value = process.env.FLIPT_FORWARD_AUTHORIZATION ?? 'false';
+  if (value !== 'true' && value !== 'false') {
+    throw new Error(`FLIPT_FORWARD_AUTHORIZATION must be true or false, not "${value}"`);
+  }
+  return value === 'true';
+}
+
+export interface HttpOptions {
+  host: string;
+  // Call Flipt with each request's own bearer token, refusing requests without one
+  forwardAuthorization?: boolean;
+}
+
 /**
  * The Streamable HTTP endpoint, `POST /mcp`, without sessions: every request gets its own MCP
  * server from `newServer` and its own transport, so requests share nothing and any instance can
  * serve any request. Bound to a loopback host, the app only answers requests addressed to
  * localhost, which keeps DNS rebinding out.
+ *
+ * With `forwardAuthorization`, `newServer` gets the bearer token the request came with, for the
+ * server to call Flipt with on that caller's behalf.
  */
-export function createHttpApp(newServer: () => McpServer, options: { host: string }) {
+export function createHttpApp(newServer: (token?: string) => McpServer, options: HttpOptions) {
   const app = createMcpExpressApp({ host: options.host });
 
   app.post('/mcp', async (req: Request, res: Response) => {
+    const token = options.forwardAuthorization ? bearerToken(req.headers.authorization) : undefined;
+    if (options.forwardAuthorization && !token) {
+      res
+        .status(401)
+        .set('WWW-Authenticate', 'Bearer')
+        .json(jsonRpcError(-32000, 'Unauthorized: a Bearer token is required'));
+      return;
+    }
+
     try {
-      const server = newServer();
+      const server = newServer(token);
       const transport = new StreamableHTTPServerTransport({
         sessionIdGenerator: undefined,
         enableJsonResponse: true,
@@ -49,15 +81,17 @@ export function createHttpApp(newServer: () => McpServer, options: { host: strin
   return app;
 }
 
-// Serves createHttpApp on MCP_HOST (default 127.0.0.1) and MCP_PORT (default 3000).
-export function startHttpServer(newServer: () => McpServer): Server {
+// Serves createHttpApp on MCP_HOST (default 127.0.0.1) and MCP_PORT (default 3000), forwarding
+// callers' tokens when FLIPT_FORWARD_AUTHORIZATION=true.
+export function startHttpServer(newServer: (token?: string) => McpServer): Server {
   const host = process.env.MCP_HOST ?? '127.0.0.1';
   const port = process.env.MCP_PORT ?? '3000';
   if (!/^\d{1,5}$/.test(port) || Number(port) > 65535) {
     throw new Error(`MCP_PORT must be a port number, not "${port}"`);
   }
 
-  const httpServer = createHttpApp(newServer, { host }).listen(Number(port), host, error => {
+  const app = createHttpApp(newServer, { host, forwardAuthorization: forwardAuthorization() });
+  const httpServer = app.listen(Number(port), host, error => {
     if (error) {
       console.error('Error starting Flipt v2 MCP Server:', error.message);
       process.exit(1);
